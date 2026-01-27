@@ -3,6 +3,7 @@
 # --- КОНФИГУРАЦИЯ ---
 BASE_DIR="/opt/unetlab/addons/qemu"
 WRAPPER="/opt/unetlab/wrappers/unl_wrapper"
+ICON_DEST="/opt/unetlab/html/images/icons/" # Путь для иконок
 # Пути для поиска шаблонов EVE-NG
 TEMPLATE_DIRS=(
     "/opt/unetlab/html/templates/"
@@ -126,23 +127,24 @@ get_target_disk() {
 
 # --- ФУНКЦИЯ СПРАВКИ ---
 show_help() {
-    echo "Использование: $0 -type <тип> [-name <имя>] [-config <yml_файл>] [-cd <iso_файл>] [-create <размер>] <файл_образа>"
+    echo "Использование: $0 -type <тип> [-name <имя>] [-disk <файл_образа>] [-icon <файл_иконки>] ..."
     echo ""
     echo "Папка назначения: $BASE_DIR"
     echo ""
     echo "Параметры:"
     echo "  -type    : Тип образа (cisco, linux, mikrotik и т.д.)"
+    echo "  -disk    : Путь к файлу образа (qcow2, img, vmdk). Обязательно, если не используется -create."
     echo "  -name    : (Опционально) Имя после префикса. Обязательно, если используется -create."
     echo "  -config  : (Опционально) Путь к yml файлу конфигурации. Внимание: копируется в системные шаблоны!"
-    echo "  -cd      : (Опционально) Путь к ISO файлу (будет скопирован как cdrom.iso)."
+    echo "  -iso     : (Опционально) Путь к ISO файлу (будет скопирован как cdrom.iso)."
+    echo "  -icon    : (Опционально) Путь к файлу иконки (png). Будет скопирован в $ICON_DEST."
     echo "  -create  : (Опционально) Создать пустой qcow2 диск указанного размера (например, 20G). Файл образа при этом не требуется."
     echo ""
     echo "Примеры:"
-    echo "  $0 -type linux ubuntu.qcow2"
-    echo "  $0 -type nexus -name core-sw n9k.qcow2"
-    echo "  $0 -type mikrotik -name router-1 chr.img -config init.yml"
-    echo "  $0 -type winserver -name dc01 windows.qcow2 -cd install.iso"
-    echo "  $0 -type winserver -name just-disk -create 50G -cd install.iso"
+    echo "  $0 -type linux -disk ubuntu.qcow2"
+    echo "  $0 -type nexus -name core-sw -disk n9k.qcow2 -icon my_switch.png"
+    echo "  $0 -type mikrotik -name router-1 -disk chr.img -config init.yml"
+    echo "  $0 -type winserver -name just-disk -create 50G -iso install.iso"
     echo ""
     echo "Доступные типы (и их префиксы):"
     echo "---------------------------------"
@@ -175,6 +177,7 @@ CUSTOM_NAME=""
 CONFIG_FILE=""
 CD_ROM_FILE=""
 CREATE_SIZE=""
+ICON_FILE=""
 
 while [[ $# -gt 0 ]]; do
     key="$1"
@@ -191,7 +194,7 @@ while [[ $# -gt 0 ]]; do
         CONFIG_FILE="$2"
         shift; shift
         ;;
-        -cd)
+        -iso)
         CD_ROM_FILE="$2"
         shift; shift
         ;;
@@ -199,12 +202,24 @@ while [[ $# -gt 0 ]]; do
         CREATE_SIZE="$2"
         shift; shift
         ;;
+        -icon)
+        ICON_FILE="$2"
+        shift; shift
+        ;;
+        -disk)
+        FILE="$2"
+        shift; shift
+        ;;
         -h|--help)
         show_help
         exit 0
         ;;
         *)
-        FILE="$1"
+        # Обратная совместимость: если параметр не распознан, считаем его файлом,
+        # но только если FILE еще не был задан через -disk
+        if [ -z "$FILE" ]; then
+            FILE="$1"
+        fi
         shift
         ;;
     esac
@@ -255,7 +270,7 @@ fi
 
 # Если НЕ создаем диск, то файл обязателен
 if [ -z "$CREATE_SIZE" ] && [ -z "$FILE" ]; then
-    echo "Ошибка: Не указан файл образа. Если вы хотите создать пустой диск, используйте -create <размер>."
+    echo "Ошибка: Не указан файл образа (-disk). Если вы хотите создать пустой диск, используйте -create <размер>."
     show_help
     exit 1
 fi
@@ -264,6 +279,14 @@ fi
 if [ -z "$CREATE_SIZE" ] && [ ! -f "$FILE" ]; then
     echo "Ошибка: Файл образа '$FILE' не найден."
     exit 1
+fi
+
+# Проверка файла иконки
+if [ -n "$ICON_FILE" ]; then
+    if [ ! -f "$ICON_FILE" ]; then
+        echo "Ошибка: Файл иконки '$ICON_FILE' не найден."
+        exit 1
+    fi
 fi
 
 # Если создаем диск, имя (-name) обязательно, так как нет файла, откуда взять имя
@@ -302,7 +325,6 @@ TARGET_DIR="$BASE_DIR/$FOLDER_NAME"
 TARGET_DISK_NAME=$(get_target_disk "$PREFIX")
 
 # Вычисляем имя конфига на основе префикса (удаляем последний символ "-")
-# Примечание: конфиг теперь уже лежит в templates, эта переменная нужна только для инфо
 CONFIG_DST_NAME="${PREFIX%-}.yml"
 
 
@@ -320,8 +342,14 @@ echo "Папка:        $TARGET_DIR"
 
 if [ -n "$CREATE_SIZE" ]; then
     echo "Действие:     Создание диска ($CREATE_SIZE)"
+elif [[ "$FILE" != *.qcow2 ]]; then
+    echo "Действие:     Конвертация ($FILE -> qcow2)"
 else
     echo "Действие:     Копирование из $FILE"
+fi
+
+if [ -n "$ICON_FILE" ]; then
+    echo "Иконка:       $ICON_FILE -> $ICON_DEST"
 fi
 
 if [ -n "$CONFIG_FILE" ]; then
@@ -329,7 +357,7 @@ if [ -n "$CONFIG_FILE" ]; then
 fi
 
 if [ -n "$CD_ROM_FILE" ]; then
-    echo "CD-ROM:       $CD_ROM_FILE -> cdrom.iso"
+    echo "ISO:          $CD_ROM_FILE -> cdrom.iso"
 fi
 echo "--------------------------------------------------"
 
@@ -352,8 +380,21 @@ if [ -n "$CREATE_SIZE" ]; then
         exit 1
     fi
 else
-    echo "Копирование файла образа..."
-    cp "$FILE" "$TARGET_DIR/$TARGET_DISK_NAME"
+    # Проверяем расширение файла для решения о конвертации или копировании
+    if [[ "$FILE" == *.qcow2 ]]; then
+        echo "Копирование файла образа (исходный формат qcow2)..."
+        cp "$FILE" "$TARGET_DIR/$TARGET_DISK_NAME"
+    else
+        echo "Конвертация образа в формат qcow2 (исходный файл: $FILE)..."
+        # Конвертируем в qcow2. qemu-img сам попытается определить входящий формат.
+        qemu-img convert -O qcow2 "$FILE" "$TARGET_DIR/$TARGET_DISK_NAME"
+        if [ $? -ne 0 ]; then
+            echo "Ошибка: Не удалось конвертировать диск."
+            # Удаляем частично созданный файл, если он есть
+            rm -f "$TARGET_DIR/$TARGET_DISK_NAME" 2>/dev/null
+            exit 1
+        fi
+    fi
 fi
 
 if [ -n "$CD_ROM_FILE" ]; then
@@ -361,8 +402,13 @@ if [ -n "$CD_ROM_FILE" ]; then
     cp "$CD_ROM_FILE" "$TARGET_DIR/cdrom.iso"
 fi
 
+if [ -n "$ICON_FILE" ]; then
+    echo "Копирование иконки..."
+    cp "$ICON_FILE" "$ICON_DEST"
+fi
+
 echo "Применение FixPermissions..."
 $WRAPPER -a fixpermissions
 
 echo "--------------------------------------------------"
-echo "УСПЕШНО БРАТ ИЛИ СЕСТРА! Образ добавлен в '$FOLDER_NAME' как '$TARGET_DISK_NAME'"
+echo "УСПЕШНО! Образ добавлен в '$FOLDER_NAME' как '$TARGET_DISK_NAME'"
